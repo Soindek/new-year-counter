@@ -42,6 +42,9 @@ body.running{cursor:none}
 body.running.ui #tools{display:flex;opacity:1}
 body.running.ui{cursor:auto}
 #tools button{background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.35);border-radius:8px;padding:6px 12px;cursor:pointer;font:inherit;font-size:14px}
+#video{position:fixed;inset:0;z-index:4;background:#000;opacity:0;visibility:hidden;transition:opacity 1s,visibility 1s}
+#video.show{opacity:1;visibility:visible}
+#video iframe{width:100%;height:100%;border:0}
 #flash{position:fixed;inset:0;background:#fff;z-index:3;opacity:0;pointer-events:none}
 #flash.go{animation:flash 1.2s ease-out}
 @keyframes flash{from{opacity:.95}to{opacity:0}}
@@ -63,6 +66,7 @@ body.running.ui{cursor:auto}
 </div>
 
 <div id="flash"></div>
+<div id="video"></div>
 <div id="setup">
   <button id="play" aria-label="Indítás"></button>
   <label>Indulás: <input type="text" id="startAt" value="23:58:57" size="8" maxlength="8" placeholder="óó:pp:mp"></label>
@@ -89,6 +93,33 @@ function readStart(){
 const ZERO_HOLD=1.2, ONLY_FX=5;
 let t0=null, phase='idle', lastSec=-1, nextRocket=0, muted=false, audio=null;
 
+/* ---------- videó a felirat után ---------- */
+const VIDEO_ID='rvVdDftUBa0';
+const VIDEO_AT=1.3+5; // a felirat 1.3 mp-cel a finálé után jelenik meg, utána 5 mp
+let player=null, playerReady=false, videoOn=false;
+function loadVideo(){
+  if(player)return;
+  if(!window.YT||!YT.Player){
+    window.onYouTubeIframeAPIReady=()=>{if(t0!==null)loadVideo();};
+    if(!$('ytapi')){const s=document.createElement('script');s.id='ytapi';s.src='https://www.youtube.com/iframe_api';s.onerror=()=>s.remove();document.head.appendChild(s);}
+    return;
+  }
+  const el=document.createElement('div'); $('video').appendChild(el);
+  player=new YT.Player(el,{videoId:VIDEO_ID,playerVars:{playsinline:1,rel:0},events:{
+    onReady:()=>{playerReady=true;},
+    onStateChange:e=>{if(e.data===0)$('video').classList.remove('show');} // vége: vissza a tűzijátékhoz
+  }});
+}
+function showVideo(){
+  videoOn=true; $('video').classList.add('show');
+  muted?player.mute():player.unMute(); player.playVideo();
+}
+function removeVideo(){
+  if(player)player.destroy();
+  player=null; playerReady=false; videoOn=false;
+  $('video').classList.remove('show'); $('video').textContent='';
+}
+
 /* ---------- hang (szintetizált, nem kell fájl) ---------- */
 function tone(freq,dur,vol){
   if(muted||!audio)return;
@@ -97,7 +128,7 @@ function tone(freq,dur,vol){
   o.connect(g).connect(audio.destination); o.start(t); o.stop(t+dur);
 }
 function boom(vol){
-  if(muted||!audio)return;
+  if(muted||!audio||$('video').classList.contains('show'))return;
   const len=audio.sampleRate*1.2, buf=audio.createBuffer(1,len,audio.sampleRate), d=buf.getChannelData(0);
   for(let i=0;i<len;i++) d[i]=(Math.random()*2-1)*Math.pow(1-i/len,3)+(Math.random()<.002?(Math.random()-.5)*2*(1-i/len):0);
   const s=audio.createBufferSource(),f=audio.createBiquadFilter(),g=audio.createGain();
@@ -225,6 +256,7 @@ function frame(now){
       sec=0; if(phase!=='fx')setPhase('fx');
     }else{
       sec=0; if(phase!=='finale')setPhase('finale');
+      if(!videoOn&&playerReady&&e>=TO_MIDNIGHT+ZERO_HOLD+ONLY_FX+VIDEO_AT)showVideo();
     }
     if((phase==='fx'||phase==='finale')&&now>nextRocket){
       launch(); if(Math.random()<.5)launch();
@@ -242,12 +274,14 @@ function start(){
   if(t0!==null)return;
   audio=audio||new (window.AudioContext||window.webkitAudioContext)(); audio.resume();
   readStart(); t0=performance.now(); phase='run'; lastSec=-1;
+  loadVideo();
   document.activeElement.blur();
   document.body.classList.add('running'); document.body.classList.remove('ui');
   $('setup').classList.add('hidden');
 }
 function reset(){
   t0=null; phase='idle'; rockets=[]; sparks=[];
+  removeVideo();
   $('finale').classList.add('hidden'); $('finale').classList.remove('show');
   $('countdown').classList.remove('hidden','last'); $('setup').classList.remove('hidden');
   document.body.classList.remove('running','ui'); readStart();
@@ -260,7 +294,7 @@ function setStart(){
 try{const v=localStorage.getItem('vke-start'); if(v)$('startAt').value=v;}catch(e){}
 $('startAt').oninput=setStart; setStart();
 function full(){document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();}
-function mute(){muted=!muted;$('mute').textContent='Hang: '+(muted?'ki':'be');}
+function mute(){muted=!muted;$('mute').textContent='Hang: '+(muted?'ki':'be');if(playerReady)muted?player.mute():player.unMute();}
 $('play').onclick=start; $('reset').onclick=reset; $('full').onclick=full; $('mute').onclick=mute;
 addEventListener('keydown',e=>{
   if(e.target===$('startAt')){if(e.key==='Enter')start();return;}
