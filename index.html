@@ -20,6 +20,9 @@ canvas#clock{width:min(58vh,92vw);height:min(58vh,92vw)}
 #setup{position:fixed;left:50%;top:50%;translate:-50% -50%;z-index:4;display:flex;flex-direction:column;align-items:center;gap:2.5vh}
 #setup label{display:flex;align-items:center;gap:10px;background:rgba(2,3,12,.85);border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:8px 14px;font-size:16px;white-space:nowrap}
 #startAt{width:6em;text-align:center;font:inherit;font-size:20px;background:#fff;color:#111;border:0;border-radius:6px;padding:4px 8px}
+#videoDelay{width:4em;text-align:center}
+#videoUrl{width:min(26em,62vw)}
+#videoDelay,#videoUrl{font:inherit;background:#fff;color:#111;border:0;border-radius:6px;padding:4px 8px}
 #play{width:min(22vh,40vw);aspect-ratio:1;border-radius:50%;border:5px solid #fff;background:linear-gradient(135deg,#ffc107,#ff3d71);cursor:pointer;box-shadow:0 0 60px rgba(255,120,80,.8);animation:pulse 1.6s infinite}
 #play::after{content:"";position:absolute;left:37%;top:28%;border-style:solid;border-width:min(4.8vh,9vw) 0 min(4.8vh,9vw) min(7.5vh,14vw);border-color:transparent transparent transparent #fff}
 @keyframes pulse{50%{scale:1.08}}
@@ -70,6 +73,8 @@ body.running.ui{cursor:auto}
 <div id="setup">
   <button id="play" aria-label="Indítás"></button>
   <label>Indulás: <input type="text" id="startAt" value="23:58:57" size="8" maxlength="8" placeholder="óó:pp:mp"></label>
+  <label>Himnusz a felirat után: <input type="number" id="videoDelay" value="5" min="0" step="1"> mp</label>
+  <label>Himnusz URL: <input type="text" id="videoUrl" value="https://www.youtube.com/watch?v=rvVdDftUBa0"></label>
 </div>
 <div id="tools">
   <button id="mute">Hang: be</button>
@@ -94,8 +99,21 @@ const ZERO_HOLD=1.2, ONLY_FX=5;
 let t0=null, phase='idle', lastSec=-1, nextRocket=0, muted=false, audio=null;
 
 /* ---------- videó a felirat után ---------- */
-const VIDEO_ID='rvVdDftUBa0';
-const VIDEO_AT=1.3+5; // a felirat 1.3 mp-cel a finálé után jelenik meg, utána 5 mp
+const DEFAULT_URL=$('videoUrl').value, WISH_AT=1.3; // a felirat ennyivel a finálé után jelenik meg
+let videoId, videoAt;
+const youtubeId=s=>(/(?:youtu\.be\/|[?&]v=|\/(?:embed|shorts|live)\/)([\w-]{11})(?![\w-])/.exec(s)||/^([\w-]{11})$/.exec(s))?.[1];
+function readVideo(){
+  const id=youtubeId($('videoUrl').value.trim()), d=$('videoDelay').value.trim(), ok=d!==''&&Number(d)>=0;
+  videoId=id||youtubeId(DEFAULT_URL); // hibás link esetén az alapértelmezett
+  videoAt=WISH_AT+(ok?Number(d):5);
+  $('videoUrl').style.outline=id?'':'3px solid #ff1744';
+  $('videoDelay').style.outline=ok?'':'3px solid #ff1744';
+}
+for(const [id,key] of [['videoDelay','vke-video-delay'],['videoUrl','vke-video-url']]){
+  try{const v=localStorage.getItem(key); if(v)$(id).value=v;}catch(e){}
+  $(id).oninput=()=>{readVideo();try{localStorage.setItem(key,$(id).value);}catch(e){}};
+}
+readVideo();
 let player=null, playerReady=false, videoOn=false;
 function loadVideo(){
   if(player)return;
@@ -105,7 +123,7 @@ function loadVideo(){
     return;
   }
   const el=document.createElement('div'); $('video').appendChild(el);
-  player=new YT.Player(el,{videoId:VIDEO_ID,playerVars:{playsinline:1,rel:0},events:{
+  player=new YT.Player(el,{videoId,playerVars:{playsinline:1,rel:0},events:{
     onReady:()=>{playerReady=true;},
     onStateChange:e=>{if(e.data===0)$('video').classList.remove('show');} // vége: vissza a tűzijátékhoz
   }});
@@ -256,7 +274,7 @@ function frame(now){
       sec=0; if(phase!=='fx')setPhase('fx');
     }else{
       sec=0; if(phase!=='finale')setPhase('finale');
-      if(!videoOn&&playerReady&&e>=TO_MIDNIGHT+ZERO_HOLD+ONLY_FX+VIDEO_AT)showVideo();
+      if(!videoOn&&playerReady&&e>=TO_MIDNIGHT+ZERO_HOLD+ONLY_FX+videoAt)showVideo();
     }
     if((phase==='fx'||phase==='finale')&&now>nextRocket){
       launch(); if(Math.random()<.5)launch();
@@ -273,7 +291,7 @@ requestAnimationFrame(frame);
 function start(){
   if(t0!==null)return;
   audio=audio||new (window.AudioContext||window.webkitAudioContext)(); audio.resume();
-  readStart(); t0=performance.now(); phase='run'; lastSec=-1;
+  readStart(); readVideo(); t0=performance.now(); phase='run'; lastSec=-1;
   loadVideo();
   document.activeElement.blur();
   document.body.classList.add('running'); document.body.classList.remove('ui');
@@ -297,7 +315,7 @@ function full(){document.fullscreenElement?document.exitFullscreen():document.do
 function mute(){muted=!muted;$('mute').textContent='Hang: '+(muted?'ki':'be');if(playerReady)muted?player.mute():player.unMute();}
 $('play').onclick=start; $('reset').onclick=reset; $('full').onclick=full; $('mute').onclick=mute;
 addEventListener('keydown',e=>{
-  if(e.target===$('startAt')){if(e.key==='Enter')start();return;}
+  if(e.target.tagName==='INPUT'){if(e.key==='Enter')start();return;}
   if(e.code==='Space'){e.preventDefault();start();}
   const k=e.key.toLowerCase(); if(k==='f')full(); if(k==='r')reset(); if(k==='m')mute(); if(k==='x'&&t0!==null)document.body.classList.toggle('ui');
 });
